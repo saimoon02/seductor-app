@@ -1,0 +1,13 @@
+{
+  "name": "seductor-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mini app Seductor con servidor Node.js sin dependencias externas, Google OAuth, candado de compra y almacenamiento persistente para Coolify.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

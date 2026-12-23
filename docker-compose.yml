@@ -1,0 +1,35 @@
+services:
+  seductor:
+    build: .
+    container_name: seductor-app
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATA_DIR: /app/data
+      HOME_PAGE: "${HOME_PAGE:-app}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      REQUIRE_CODE_FOR_GOOGLE: "${REQUIRE_CODE_FOR_GOOGLE:-true}"
+      ALLOW_DEMO_ACCESS: "${ALLOW_DEMO_ACCESS:-true}"
+      ACCESS_CODES: "${ACCESS_CODES:-SEDUCTOR-VIP,SEDUCTOR-2026,WHOP-ACCESS}"
+      WHOP_API_KEY: "${WHOP_API_KEY:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      CHECKOUT_URL: "${CHECKOUT_URL:-https://whop.com/}"
+      PRICE_LABEL: "${PRICE_LABEL:-USD $19}"
+      PRICE_PERIOD: "${PRICE_PERIOD:-pago único · acceso de por vida}"
+      GUARANTEE_LABEL: "${GUARANTEE_LABEL:-7 días de garantía total}"
+      SUPPORT_EMAIL: "${SUPPORT_EMAIL:-soporte@seductor.pro}"
+    volumes:
+      - seductor_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  seductor_data:
