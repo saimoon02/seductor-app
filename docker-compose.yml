@@ -12,6 +12,7 @@ services:
       DATA_DIR: /app/data
       HOME_PAGE: "${HOME_PAGE:-landing}"
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      META_PIXEL_ID: "${META_PIXEL_ID:-}"
       REQUIRE_CODE_FOR_GOOGLE: "${REQUIRE_CODE_FOR_GOOGLE:-true}"
       ALLOW_DEMO_ACCESS: "${ALLOW_DEMO_ACCESS:-false}"
       ACCESS_CODES: "${ACCESS_CODES:-}"

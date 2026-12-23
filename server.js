@@ -39,6 +39,7 @@ const HOTMART_HOTTOK = String(process.env.HOTMART_HOTTOK || "").trim();
 const WHOP_WEBHOOK_SECRET = String(process.env.WHOP_WEBHOOK_SECRET || "").trim();
 const STRIPE_WEBHOOK_SECRET = String(process.env.STRIPE_WEBHOOK_SECRET || "").trim();
 const ADMIN_KEY = String(process.env.ADMIN_KEY || "").trim();
+const META_PIXEL_ID = String(process.env.META_PIXEL_ID || "").trim();
 
 const CHECKOUT_URL = String(process.env.CHECKOUT_URL || "").trim();
 const PRICE_LABEL = String(process.env.PRICE_LABEL || "").trim();
@@ -305,11 +306,11 @@ function getSecurityHeaders(req, isHtml = false) {
   if (isHtml) {
     headers["Content-Security-Policy"] = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com",
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com https://connect.facebook.net",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: https://lh3.googleusercontent.com https://*.googleusercontent.com",
-      "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com",
+      "img-src 'self' data: https://lh3.googleusercontent.com https://*.googleusercontent.com https://www.facebook.com",
+      "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.facebook.com https://connect.facebook.net",
       "frame-src https://accounts.google.com",
       "base-uri 'self'",
       "form-action 'self'",
@@ -1078,6 +1079,7 @@ async function handleAdmin(req, res, pathname) {
       },
       integrations: {
         googleOAuth: Boolean(GOOGLE_CLIENT_ID),
+        metaPixel: Boolean(META_PIXEL_ID),
         hotmartWebhook: Boolean(HOTMART_HOTTOK),
         whopWebhook: Boolean(WHOP_WEBHOOK_SECRET),
         stripeWebhook: Boolean(STRIPE_WEBHOOK_SECRET),
@@ -1353,6 +1355,7 @@ const server = http.createServer(async (req, res) => {
       service: "seductor",
       homePage: HOME_PAGE,
       googleEnabled: Boolean(GOOGLE_CLIENT_ID),
+      metaPixel: Boolean(META_PIXEL_ID),
       demoEnabled: ALLOW_DEMO_ACCESS,
       adminConfigured: Boolean(ADMIN_KEY),
       webhooks: {
@@ -1372,6 +1375,7 @@ const server = http.createServer(async (req, res) => {
       logoutEndpoint: "/api/auth/logout",
       progressEndpoint: "/api/progress",
       googleClientId: GOOGLE_CLIENT_ID,
+      metaPixelId: META_PIXEL_ID,
       requireCodeForGoogle: REQUIRE_CODE_FOR_GOOGLE,
       allowDemoAccess: ALLOW_DEMO_ACCESS
     };
@@ -1384,17 +1388,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === "/api/me" && req.method === "GET") {
+    const authHeader = String(req.headers.authorization || "").trim();
+    const cookies = parseCookies(req);
+    const hasAnyToken = authHeader.startsWith("Bearer ") || Boolean(cookies[COOKIE_NAME]);
+    if (!hasAnyToken) {
+      return sendJson(req, res, 200, { ok: true, authenticated: false, user: null });
+    }
     const auth = getAuthenticatedSession(req);
     if (!auth.ok) {
       return sendJson(
         req,
         res,
         auth.status,
-        { ok: false, revoked: Boolean(auth.revoked), error: auth.error },
+        { ok: false, authenticated: false, revoked: Boolean(auth.revoked), error: auth.error },
         auth.revoked ? { "Set-Cookie": buildClearSessionCookie(req) } : undefined
       );
     }
-    return sendJson(req, res, 200, { ok: true, user: safeUserDto(auth.user) });
+    return sendJson(req, res, 200, { ok: true, authenticated: true, user: safeUserDto(auth.user) });
   }
 
   if (pathname === "/api/auth/logout" && req.method === "POST") {

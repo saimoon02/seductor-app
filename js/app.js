@@ -300,6 +300,7 @@
         "logoutEndpoint",
         "progressEndpoint",
         "googleClientId",
+        "metaPixelId",
         "requireCodeForGoogle",
         "allowDemoAccess",
         "checkoutUrl",
@@ -310,10 +311,33 @@
       ].forEach((key) => {
         if (remote[key] !== undefined && remote[key] !== null) CFG[key] = remote[key];
       });
+      if (remote && remote.metaPixelId) initMetaPixel(remote.metaPixelId);
     } catch {
       // Modo estático / servidor sin API: mantiene js/auth-config.js
     } finally {
       if (timer) clearTimeout(timer);
+    }
+  }
+
+  function initMetaPixel(pixelId) {
+    if (!pixelId || window.fbq) return;
+    (function (f, b, e, v, n, t, s) {
+      if (f.fbq) return;
+      n = f.fbq = function () {
+        n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
+      };
+      if (!f._fbq) f._fbq = n;
+      n.push = n; n.loaded = true; n.version = "2.0"; n.queue = [];
+      t = b.createElement(e); t.async = true; t.src = v;
+      s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s);
+    })(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
+    window.fbq("init", pixelId);
+    window.fbq("track", "PageView");
+  }
+
+  function trackMetaEvent(eventName, params) {
+    if (window.fbq) {
+      try { window.fbq("track", eventName, params || {}); } catch {}
     }
   }
 
@@ -579,6 +603,7 @@
           picture: payload.user.picture || profile.picture || "",
           token: payload.token || ""
         });
+        trackMetaEvent("CompleteRegistration", { content_name: "Seductor Google" });
         showToast("Sesión iniciada con Google");
         return;
       } catch {
@@ -964,6 +989,7 @@
               picture: payload.user.picture || "",
               token: payload.token || ""
             });
+            trackMetaEvent("CompleteRegistration", { content_name: "Seductor Email" });
             return;
           } catch {
             state.authAlert = { type: "error", msg: "No pudimos validar tu licencia en el servidor." };
@@ -2509,9 +2535,9 @@
         const headers = {};
         if (saved && saved.token) headers.Authorization = `Bearer ${saved.token}`;
         const res = await fetch(CFG.meEndpoint, { credentials: "same-origin", headers });
-        if (res.ok) {
+            if (res.ok) {
           const payload = await res.json();
-          if (payload && payload.ok && payload.user) {
+          if (payload && payload.ok && payload.authenticated !== false && payload.user) {
             state.session = {
               email: payload.user.email,
               name: payload.user.name,
@@ -2528,6 +2554,13 @@
               const updated = await pullRemoteProgress();
               if (updated && state.data) state.tempName = state.data.name || state.session.name || "";
             }
+            render();
+            return;
+          }
+          if (payload && payload.ok && payload.authenticated === false) {
+            localStorage.removeItem(STORAGE_SESSION);
+            state.session = null;
+            state.data = null;
             render();
             return;
           }
