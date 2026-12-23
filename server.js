@@ -35,6 +35,7 @@ const ACCESS_CODES = String(process.env.ACCESS_CODES || "")
   .map((c) => c.trim().toUpperCase())
   .filter(Boolean);
 const WHOP_API_KEY = String(process.env.WHOP_API_KEY || "").trim();
+const WHOP_PRODUCT_ID = String(process.env.WHOP_PRODUCT_ID || "").trim();
 const HOTMART_HOTTOK = String(process.env.HOTMART_HOTTOK || "").trim();
 const WHOP_WEBHOOK_SECRET = String(process.env.WHOP_WEBHOOK_SECRET || "").trim();
 const STRIPE_WEBHOOK_SECRET = String(process.env.STRIPE_WEBHOOK_SECRET || "").trim();
@@ -535,35 +536,45 @@ function getAuthenticatedSession(req) {
 
 function upsertPurchaseLicense({ email, name, source, orderId, code }) {
   const normalized = String(email || "").trim().toLowerCase();
-  if (!normalized || !normalized.includes("@")) return null;
+  const hasEmail = Boolean(normalized && normalized.includes("@"));
+  const cleanCode = code ? String(code).trim().toUpperCase() : "";
+  if (!hasEmail && !cleanCode) return null;
+
   const licenses = readLicenses();
   const users = readUsers();
 
-  const existing = findActiveEmailLicense(licenses, normalized);
-  let licCode = existing ? existing.key : (code ? String(code).toUpperCase() : generateLicenseCode());
-  while (!existing && licenses[licCode]) licCode = generateLicenseCode();
+  const existing = hasEmail ? findActiveEmailLicense(licenses, normalized) : null;
+  let licCode = existing ? existing.key : (cleanCode || generateLicenseCode());
+  while (!existing && !cleanCode && licenses[licCode]) licCode = generateLicenseCode();
 
+  const prev = licenses[licCode] || {};
   licenses[licCode] = Object.assign(
     {
       code: licCode,
-      buyerEmail: normalized,
-      buyerName: name || "",
+      buyerEmail: hasEmail ? normalized : String(prev.buyerEmail || ""),
+      buyerName: name || prev.buyerName || "",
       singleUse: true,
-      source: source || "webhook",
-      orderId: orderId || "",
-      createdAt: new Date().toISOString()
+      source: source || prev.source || "webhook",
+      orderId: orderId || prev.orderId || "",
+      createdAt: prev.createdAt || new Date().toISOString()
     },
-    licenses[licCode] || {},
+    prev,
     {
+      buyerEmail: hasEmail ? normalized : String(prev.buyerEmail || ""),
+      buyerName: name || prev.buyerName || "",
+      source: source || prev.source || "webhook",
+      orderId: orderId || prev.orderId || "",
       status: "active",
-      revokedAt: null
+      revokedAt: null,
+      updatedAt: new Date().toISOString()
     }
   );
   writeLicenses(licenses);
 
-  if (users[normalized]) {
+  if (hasEmail && users[normalized]) {
     users[normalized].status = "active";
-    if (!users[normalized].licenseId) users[normalized].licenseId = licCode;
+    users[normalized].licenseId = licCode;
+    users[normalized].accessCode = licCode;
     writeUsers(users);
   }
   return licCode;
@@ -930,17 +941,58 @@ async function handleHotmartWebhook(req, res) {
   });
 }
 
+function verifyWhopSignature(rawBody, headers, secret) {
+  if (!secret) return false;
+  const webhookId = String(headers["webhook-id"] || "").trim();
+  const webhookTimestamp = String(headers["webhook-timestamp"] || "").trim();
+  const stdSig = String(headers["webhook-signature"] || "").trim();
+  const legacySig = String(headers["whop-signature"] || "").trim();
+
+  // Standard Webhooks path (triggered if either webhook-id or webhook-timestamp is present;
+  // never downgrades to legacy raw-body check so replay protection cannot be bypassed).
+  if (webhookId || webhookTimestamp) {
+    if (!webhookId || !webhookTimestamp || !stdSig) return false;
+    const ts = Number(webhookTimestamp);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+    const signedContent = `${webhookId}.${webhookTimestamp}.${rawBody}`;
+    // Whop ws_... secrets use raw UTF-8 string bytes directly (do NOT base64-decode ws_).
+    const expectedRawB64 = crypto.createHmac("sha256", secret).update(signedContent).digest("base64");
+    const expectedDecodedB64 = secret.startsWith("whsec_")
+      ? crypto.createHmac("sha256", Buffer.from(secret.slice(6), "base64")).update(signedContent).digest("base64")
+      : "";
+
+    const tokens = stdSig.split(/\s+/).filter(Boolean);
+    return tokens.some((tok) => {
+      if (/^v\d+[,=]/.test(tok) && !/^v1[,=]/.test(tok)) return false;
+      const candidate = tok.replace(/^v1[,=]/, "").trim();
+      if (!candidate) return false;
+      if (timingSafeEqualStr(candidate, expectedRawB64)) return true;
+      if (expectedDecodedB64 && timingSafeEqualStr(candidate, expectedDecodedB64)) return true;
+      return false;
+    });
+  }
+
+  // Legacy fallback path (only when neither webhook-id nor webhook-timestamp is present).
+  const sigHeader = legacySig || stdSig;
+  if (!sigHeader) return false;
+  const expectedHex = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  const expectedB64 = crypto.createHmac("sha256", secret).update(rawBody).digest("base64");
+  const tokens = sigHeader.split(/\s+/).filter(Boolean);
+  return tokens.some((tok) => {
+    if (/^v\d+[,=]/.test(tok) && !/^v1[,=]/.test(tok)) return false;
+    const candidate = tok.replace(/^v1[,=]/, "").trim();
+    if (!candidate) return false;
+    return timingSafeEqualStr(candidate, expectedHex) || timingSafeEqualStr(candidate, expectedB64);
+  });
+}
+
 async function handleWhopWebhook(req, res) {
   if (!WHOP_WEBHOOK_SECRET) {
     return sendJson(req, res, 503, { ok: false, error: "WHOP_WEBHOOK_SECRET no está configurado." });
   }
   let raw;
   try { raw = await readRawBody(req); } catch { return sendJson(req, res, 400, { ok: false, error: "Error leyendo cuerpo." }); }
-  const sigHeader = String(req.headers["whop-signature"] || req.headers["webhook-signature"] || "").trim();
-  const expectedHex = crypto.createHmac("sha256", WHOP_WEBHOOK_SECRET).update(raw).digest("hex");
-  const expectedB64 = crypto.createHmac("sha256", WHOP_WEBHOOK_SECRET).update(raw).digest("base64");
-  const provided = sigHeader.replace(/^v1[,=]/, "").trim();
-  if (!provided || (!timingSafeEqualStr(provided, expectedHex) && !timingSafeEqualStr(provided, expectedB64))) {
+  if (!verifyWhopSignature(raw, req.headers, WHOP_WEBHOOK_SECRET)) {
     auditLog("webhook_whop_unauthorized", { ip: getClientIp(req) });
     return sendJson(req, res, 401, { ok: false, error: "Firma Whop inválida." });
   }
@@ -948,22 +1000,70 @@ async function handleWhopWebhook(req, res) {
   let body;
   try { body = JSON.parse(raw); } catch { return sendJson(req, res, 400, { ok: false, error: "JSON inválido." }); }
 
-  const event = String(body.action || body.event || body.type || "").toLowerCase();
+  const event = String(body.type || body.action || body.event || "").trim().toLowerCase();
   const data = body.data || {};
-  const email = String(data.email || (data.user && data.user.email) || "").trim().toLowerCase();
-  const name = String((data.user && data.user.username) || data.name || "").trim();
-  const code = String(data.license_key || "").trim().toUpperCase();
-  const orderId = String(data.id || "").trim();
+  const productId = String(
+    data.product_id || (data.product && data.product.id) || (data.membership && data.membership.product_id) || ""
+  ).trim();
+  if (WHOP_PRODUCT_ID && productId && productId !== WHOP_PRODUCT_ID) {
+    auditLog("webhook_whop_ignored_product", { event, productId });
+    return sendJson(req, res, 200, { ok: true, ignored: "other_product", productId });
+  }
+
+  const email = String(
+    data.email ||
+      (data.user && data.user.email) ||
+      (data.member && data.member.email) ||
+      (data.membership && data.membership.user && data.membership.user.email) ||
+      (data.customer && data.customer.email) ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+  const name = String(
+    (data.user && (data.user.name || data.user.username)) ||
+      (data.member && data.member.name) ||
+      data.name ||
+      ""
+  ).trim();
+  const code = String(data.license_key || (data.membership && data.membership.license_key) || "").trim().toUpperCase();
+  const orderId = String((data.membership && data.membership.id) || data.membership_id || data.id || body.id || "").trim();
 
   return runSerialized(() => {
-    if (event.includes("went_valid") || event.includes("payment.succeeded")) {
+    if (
+      event === "payment.succeeded" ||
+      event === "payment_succeeded" ||
+      event === "membership.activated" ||
+      event === "membership.went_valid" ||
+      event === "membership_went_valid"
+    ) {
       const lic = upsertPurchaseLicense({ email, name, source: "whop", orderId, code: code || undefined });
-      auditLog("webhook_whop_approved", { email, orderId, license: lic });
+      if (!lic) {
+        auditLog("webhook_whop_missing_email", { event, orderId });
+        return sendJson(req, res, 200, { ok: true, warning: "missing_email" });
+      }
+      auditLog("webhook_whop_approved", { email: email || null, orderId, license: lic, event });
       return sendJson(req, res, 200, { ok: true, status: "activated", license: lic });
     }
-    if (event.includes("went_invalid") || event.includes("refunded") || event.includes("canceled")) {
+    if (event.includes("canceled") && data.valid === true) {
+      auditLog("webhook_whop_cancel_scheduled", { email: email || null, orderId, event });
+      return sendJson(req, res, 200, { ok: true, ignored: "cancel_scheduled_still_valid" });
+    }
+    if (
+      event === "membership.deactivated" ||
+      event === "membership.went_invalid" ||
+      event === "membership_went_invalid" ||
+      event === "payment.refunded" ||
+      event === "payment_refunded" ||
+      event === "refund.created" ||
+      event === "dispute.created" ||
+      event.includes("went_invalid") ||
+      event.includes("deactivated") ||
+      event.includes("refunded") ||
+      event.includes("canceled")
+    ) {
       const affected = revokeByEmailOrCode({ email, code, orderId, reason: event });
-      auditLog("webhook_whop_revoked", { email, orderId, event, affected });
+      auditLog("webhook_whop_revoked", { email: email || null, orderId, event, affected });
       return sendJson(req, res, 200, { ok: true, status: "revoked", affected });
     }
     return sendJson(req, res, 200, { ok: true, ignored: event });
