@@ -3,7 +3,7 @@ FROM node:22-alpine
 WORKDIR /app
 
 # Copiar únicamente los archivos necesarios de producción
-COPY package.json server.js index.html landing.html ./
+COPY package.json server.js index.html landing.html admin.html privacidad.html terminos.html ./
 COPY css ./css
 COPY js ./js
 COPY assets ./assets

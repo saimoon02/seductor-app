@@ -225,18 +225,22 @@
   let progressSyncTimer = null;
 
   function scheduleRemoteProgressSync() {
-    if (!CFG.progressEndpoint || !state.session || !state.session.token || !state.data) return;
+    if (!CFG.progressEndpoint || !state.session || state.session.isDemo || !state.data) return;
     if (progressSyncTimer) clearTimeout(progressSyncTimer);
     progressSyncTimer = setTimeout(async () => {
       try {
-        await fetch(CFG.progressEndpoint, {
+        const headers = { "Content-Type": "application/json" };
+        if (state.session.token) headers.Authorization = `Bearer ${state.session.token}`;
+        const res = await fetch(CFG.progressEndpoint, {
           method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${state.session.token}`
-          },
+          credentials: "same-origin",
+          headers,
           body: JSON.stringify({ data: state.data })
         });
+        if (res.status === 403 || res.status === 401) {
+          const payload = await res.json().catch(() => ({}));
+          if (payload && payload.revoked) forceRevokedLogout(payload.error);
+        }
       } catch {
         // Mantiene localStorage como respaldo sin interrumpir la experiencia
       }
@@ -244,11 +248,18 @@
   }
 
   async function pullRemoteProgress() {
-    if (!CFG.progressEndpoint || !state.session || !state.session.token) return false;
+    if (!CFG.progressEndpoint || !state.session || state.session.isDemo) return false;
     try {
-      const res = await fetch(CFG.progressEndpoint, {
-        headers: { Authorization: `Bearer ${state.session.token}` }
-      });
+      const headers = {};
+      if (state.session.token) headers.Authorization = `Bearer ${state.session.token}`;
+      const res = await fetch(CFG.progressEndpoint, { credentials: "same-origin", headers });
+      if (res.status === 403) {
+        const payload = await res.json().catch(() => ({}));
+        if (payload && payload.revoked) {
+          forceRevokedLogout(payload.error);
+          return false;
+        }
+      }
       if (!res.ok) return false;
       const payload = await res.json();
       if (!payload || !payload.ok || !payload.data) return false;
@@ -258,6 +269,20 @@
     } catch {
       return false;
     }
+  }
+
+  function forceRevokedLogout(msg) {
+    localStorage.removeItem(STORAGE_SESSION);
+    state.session = null;
+    state.data = null;
+    state.pendingGoogleUser = null;
+    state.showGoogleModal = false;
+    state.authMode = "login";
+    state.authAlert = {
+      type: "error",
+      msg: msg || "Tu acceso fue revocado o reembolsado. Contacta a soporte."
+    };
+    render();
   }
 
   async function loadRuntimeConfig() {
@@ -271,6 +296,8 @@
       if (!remote || !remote.ok) return;
       [
         "apiEndpoint",
+        "meEndpoint",
+        "logoutEndpoint",
         "progressEndpoint",
         "googleClientId",
         "requireCodeForGoogle",
@@ -710,9 +737,9 @@
             <input class="input" id="reg-email" type="email" required placeholder="tu@correo.com">
           </div>
           <div class="field">
-            <label for="reg-code">Código de acceso (Whop / compra)</label>
-            <input class="input" id="reg-code" type="text" required placeholder="Ej. SEDUCTOR-VIP" style="text-transform:uppercase;">
-            <p class="helper-text">Usa tu código de compra para desbloquear la app.${CFG.allowDemoAccess ? ` Código de prueba: <strong>${esc(CFG.demoHintCode)}</strong>` : ""}</p>
+            <label for="reg-code">Código de acceso ${CFG.apiEndpoint ? "(opcional si compraste con este correo)" : "(Whop / compra)"}</label>
+            <input class="input" id="reg-code" type="text" ${CFG.apiEndpoint ? "" : "required"} placeholder="Ej. SED-XXXX-XXXX" style="text-transform:uppercase;">
+            <p class="helper-text">${CFG.apiEndpoint ? "Si tu compra ya fue aprobada con este correo, se activa automáticamente." : "Usa tu código de compra para desbloquear la app."}${CFG.allowDemoAccess ? ` Código de prueba: <strong>${esc(CFG.demoHintCode)}</strong>` : ""}</p>
           </div>
           <div class="field">
             <label for="reg-pass">Crea una contraseña</label>
@@ -733,7 +760,7 @@
               <label for="reset-email">Correo registrado</label>
               <input class="input" id="reset-email" type="email" required placeholder="tu@correo.com" value="${esc(state.resetEmail)}">
             </div>
-            <p class="helper-text" style="margin-bottom:14px;">Verificaremos tu correo y tu código de compra para definir una nueva contraseña.</p>
+            <p class="helper-text" style="margin-bottom:14px;">Verificaremos tu cuenta para cambiar tu contraseña usando tu licencia única o un código temporal de recuperación de soporte.</p>
             <button type="submit" class="btn btn-primary btn-block">Continuar ${ICONS.arrowRight}</button>
             <div class="auth-links">
               <button type="button" class="text-link" data-auth-mode="login">← Volver a iniciar sesión</button>
@@ -833,8 +860,10 @@
           ${formHtml}
           ${demoBlock}
 
-          <div style="margin-top:20px;font-size:12.5px;color:var(--text-dim);">
-            <a href="landing.html" class="text-link">← Ver página de presentación de Seductor</a>
+          <div style="margin-top:20px;font-size:12.5px;color:var(--text-dim);display:flex;flex-wrap:wrap;gap:14px;align-items:center;">
+            <a href="${window.location.protocol === "file:" ? "landing.html" : "/"}" class="text-link">← Presentación</a>
+            <a href="${window.location.protocol === "file:" ? "privacidad.html" : "/privacidad"}" class="text-link">Privacidad</a>
+            <a href="${window.location.protocol === "file:" ? "terminos.html" : "/terminos"}" class="text-link">Términos</a>
           </div>
         </div>
         <div class="split-right">
@@ -2442,6 +2471,9 @@
         if (window.google && window.google.accounts && window.google.accounts.id && typeof window.google.accounts.id.disableAutoSelect === "function") {
           try { window.google.accounts.id.disableAutoSelect(); } catch {}
         }
+        if (CFG.logoutEndpoint) {
+          fetch(CFG.logoutEndpoint, { method: "POST", credentials: "same-origin" }).catch(() => {});
+        }
         localStorage.removeItem(STORAGE_SESSION);
         state.session = null;
         state.data = null;
@@ -2470,13 +2502,58 @@
   (async function init() {
     await loadRuntimeConfig();
     const saved = loadJSON(STORAGE_SESSION, null);
+
+    // Verificar sesión contra el servidor si hay API (soporta cookie HttpOnly y revocación inmediata)
+    if (CFG.meEndpoint && (!saved || !saved.isDemo)) {
+      try {
+        const headers = {};
+        if (saved && saved.token) headers.Authorization = `Bearer ${saved.token}`;
+        const res = await fetch(CFG.meEndpoint, { credentials: "same-origin", headers });
+        if (res.ok) {
+          const payload = await res.json();
+          if (payload && payload.ok && payload.user) {
+            state.session = {
+              email: payload.user.email,
+              name: payload.user.name,
+              accessCode: payload.user.accessCode || payload.user.licenseId || "",
+              isDemo: false,
+              provider: payload.user.provider || "email",
+              picture: payload.user.picture || "",
+              token: (saved && saved.token) || ""
+            };
+            saveJSON(STORAGE_SESSION, state.session);
+            state.data = loadUserData(state.session.email);
+            state.tempName = state.data.name || state.session.name || "";
+            if (CFG.progressEndpoint) {
+              const updated = await pullRemoteProgress();
+              if (updated && state.data) state.tempName = state.data.name || state.session.name || "";
+            }
+            render();
+            return;
+          }
+        } else if (res.status === 403 || res.status === 401) {
+          const payload = await res.json().catch(() => ({}));
+          localStorage.removeItem(STORAGE_SESSION);
+          state.session = null;
+          state.data = null;
+          if (payload && payload.revoked) {
+            state.authAlert = { type: "error", msg: payload.error || "Tu acceso fue revocado o reembolsado." };
+          }
+          render();
+          return;
+        }
+      } catch {
+        // Fallback temporal a sesión local si no hay red
+      }
+    }
+
     if (saved && saved.email) {
-      state.session = saved;
-      state.data = loadUserData(saved.email);
-      state.tempName = state.data.name || saved.name || "";
-      if (saved.token && CFG.progressEndpoint) {
-        const updated = await pullRemoteProgress();
-        if (updated) state.tempName = state.data.name || saved.name || "";
+      if (saved.isDemo && !CFG.allowDemoAccess) {
+        localStorage.removeItem(STORAGE_SESSION);
+      } else {
+        state.session = saved;
+        state.data = loadUserData(saved.email);
+        state.tempName = state.data.name || saved.name || "";
       }
     }
     render();

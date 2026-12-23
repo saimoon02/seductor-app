@@ -25,7 +25,7 @@
         <a href="#preguntas">Preguntas</a>
       </nav>
       <div class="nav-actions">
-        <a href="index.html" class="btn btn-secondary btn-sm">Ya tengo acceso</a>
+        <a href="/app" data-app-link class="btn btn-secondary btn-sm">Ya tengo acceso</a>
         <a href="#oferta" class="btn btn-primary btn-sm">Empezar ahora</a>
       </div>
     </div>
@@ -43,7 +43,7 @@
           </p>
           <div class="hero-ctas">
             <a href="#oferta" class="btn btn-primary btn-lg">Quiero mi acceso ahora</a>
-            <a href="index.html" class="btn btn-secondary btn-lg">Ver demo de la app</a>
+            <a id="hero-secondary-cta" href="/app" data-app-link class="btn btn-secondary btn-lg">Ya tengo acceso</a>
           </div>
           <div class="hero-trust">
             <span><i class="dot"></i> Ruta de 30 días</span>
@@ -312,7 +312,7 @@
           </ul>
           <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
             <a id="offer-cta" href="https://whop.com/" target="_blank" rel="noopener" class="btn btn-primary btn-lg">Activar mi acceso ahora</a>
-            <a href="index.html" class="btn btn-secondary btn-lg">Entrar con mi código</a>
+            <a href="/app" data-app-link class="btn btn-secondary btn-lg">Entrar con mi cuenta</a>
           </div>
           <p class="offer-note" id="offer-guarantee">7 días de garantía total · Acceso desde cualquier navegador móvil o escritorio</p>
         </div>
@@ -351,10 +351,12 @@
   <footer class="footer">
     <div class="container">
       <div class="footer-links">
-        <a href="index.html">Acceso miembros</a>
+        <a href="/app" data-app-link>Acceso miembros</a>
         <a href="#incluye">Qué incluye</a>
         <a href="#oferta">Precio</a>
         <a href="#preguntas">Preguntas frecuentes</a>
+        <a href="/privacidad">Privacidad</a>
+        <a href="/terminos">Términos</a>
       </div>
       <p>© 2026 Seductor. Todos los derechos reservados. Contenido enfocado en confianza, respeto y habilidades sociales.</p>
     </div>
@@ -369,10 +371,18 @@
         var periodEl = document.getElementById("offer-period");
         var ctaEl = document.getElementById("offer-cta");
         var guaranteeEl = document.getElementById("offer-guarantee");
+        var secondaryEl = document.getElementById("hero-secondary-cta");
         if (priceEl && cfg.priceLabel) priceEl.textContent = cfg.priceLabel;
         if (periodEl && cfg.pricePeriod) periodEl.textContent = cfg.pricePeriod;
         if (ctaEl && cfg.checkoutUrl) ctaEl.href = cfg.checkoutUrl;
         if (guaranteeEl && cfg.guaranteeLabel) guaranteeEl.textContent = cfg.guaranteeLabel + " · Acceso desde cualquier navegador móvil o escritorio";
+        if (secondaryEl) {
+          secondaryEl.textContent = cfg.allowDemoAccess ? "Ver demo de la app" : "Ya tengo acceso";
+        }
+      }
+
+      if (window.location.protocol === "file:") {
+        document.querySelectorAll("[data-app-link]").forEach(function (a) { a.setAttribute("href", "index.html"); });
       }
 
       applyOffer(window.SEDUCTOR_CONFIG);
